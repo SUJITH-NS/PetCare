@@ -1,0 +1,260 @@
+import React from "react";
+import axios from "axios";
+
+function addMonths(date, months) {
+  const d = new Date(date);
+  const n = new Date(d.getTime());
+  n.setMonth(n.getMonth() + months);
+  if (n.getDate() !== d.getDate()) n.setDate(0);
+  return n;
+}
+function inferAgeYears(pet) {
+  if (!pet) return 1;
+  const v = pet.petAge ?? pet.age ?? pet.ageYears ?? pet.ageYear ?? null;
+  if (typeof v === "number") return v;
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase();
+    const m = s.match(/(\d+(\.\d+)?)/);
+    if (!m) return 1;
+    const num = parseFloat(m[1]);
+    if (s.includes("month")) return Math.max(0, num / 12);
+    return num;
+  }
+  if (pet.dob) {
+    const dob = new Date(pet.dob);
+    const diff = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    return Math.max(0, diff);
+  }
+  return 1;
+}
+
+const safeDate = (v) => {
+  const d = v instanceof Date ? v : new Date(v);
+  return isNaN(d.getTime()) ? null : d;
+};
+
+export default function DashboardVaccinations() {
+  const [loading, setLoading] = React.useState(true);
+  const [pets, setPets] = React.useState([]);
+  const [records, setRecords] = React.useState([]);
+  const apiBase =
+    (typeof import.meta !== "undefined" &&
+      import.meta.env &&
+      import.meta.env.VITE_API_URL) ||
+    process.env.REACT_APP_API_URL ||
+    "http://localhost:5000";
+
+  React.useEffect(() => {
+    let user = null;
+    let localPets = [];
+    try {
+      const u = localStorage.getItem("user");
+      const p = localStorage.getItem("pets");
+      if (u) user = JSON.parse(u);
+      if (p) localPets = JSON.parse(p);
+    } catch {}
+    setPets(localPets || []);
+
+    const load = async () => {
+      try {
+        if (user?.id) {
+          const res = await axios.get(`${apiBase}/api/pets/vaccinations/${user.id}`);
+          setRecords(res.data || []);
+        } else {
+          setRecords([]);
+        }
+      } catch {
+        setRecords([]);
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, []);
+
+  const today = new Date();
+
+  // Join pets + records and compute schedule (guard bad dates)
+  const joined = (pets || []).map((pet) => {
+    const rec = (records || []).find(
+      (r) => r.petId === (pet._id || pet.id) || r.petName === pet.petName
+    );
+    const years = inferAgeYears(pet);
+    const period = years < 1 ? 3 : 6;
+    const lastDate = rec?.lastVaccinationDate ? safeDate(rec.lastVaccinationDate) : null;
+    const base = lastDate || today;
+    const computedNext = addMonths(base, period);
+    const nextDateRaw = rec?.nextVaccinationDate ? safeDate(rec.nextVaccinationDate) : computedNext;
+    const nextDate = safeDate(nextDateRaw);
+    const daysLeft = nextDate ? Math.ceil((nextDate - today) / (1000 * 60 * 60 * 24)) : 0;
+    return {
+      id: pet._id || pet.id || pet.petName || Math.random().toString(36).slice(2),
+      petName: pet.petName || "Pet",
+      petType: pet.petType || "",
+      period,
+      lastDate,
+      lastVaccineName: rec?.lastVaccineName || "",
+      nextDate,
+      nextVaccineName: rec?.nextVaccineName || "",
+      daysLeft,
+    };
+  });
+
+  const safeSortAsc = (a, b) => {
+    const ax = a instanceof Date ? a.getTime() : (a?.getTime?.() ?? 0);
+    const bx = b instanceof Date ? b.getTime() : (b?.getTime?.() ?? 0);
+    return ax - bx;
+  };
+
+  const upcoming = [...joined]
+    .filter(x => x.nextDate instanceof Date)
+    .sort((a, b) => safeSortAsc(a.nextDate, b.nextDate));
+
+  const completed = [...joined]
+    .filter(x => x.lastDate instanceof Date)
+    .sort((a, b) => safeSortAsc(b.lastDate, a.lastDate));
+
+  if (loading) {
+    return (
+      <section style={styles.card}>
+        <h3 style={styles.h3}>Vaccinations</h3>
+        <p style={styles.muted}>Loading vaccination details…</p>
+      </section>
+    );
+  }
+
+  return (
+    <section style={styles.wrap}>
+      <h2 style={styles.h2}>Vaccinations</h2>
+      <p style={styles.sub}>Upcoming, completed, and reminders</p>
+
+      <div style={styles.grid}>
+        {/* Upcoming */}
+        <div style={styles.card}>
+          <div style={styles.cardHead}>
+            <span style={styles.cardIcon}>🗓️</span>
+            <h3 style={styles.h3}>Upcoming</h3>
+          </div>
+          {upcoming.length === 0 ? (
+            <p style={styles.muted}>No pets found.</p>
+          ) : (
+            <ul style={styles.list}>
+              {upcoming.map((u) => {
+                const overdue = u.daysLeft <= 0;
+                const soon = u.daysLeft > 0 && u.daysLeft <= 7;
+                return (
+                  <li key={u.id} style={styles.item}>
+                    <div style={styles.itemHead}>
+                      <strong>
+                        {u.petName} {u.petType ? `(${u.petType})` : ""}
+                      </strong>
+                      <span
+                        style={{
+                          ...styles.badge,
+                          background: overdue
+                            ? "rgba(244,67,54,.12)"
+                            : soon
+                            ? "rgba(255,152,0,.12)"
+                            : "rgba(76,175,80,.12)",
+                          color: overdue ? "#f44336" : soon ? "#ff9800" : "#2e7d32",
+                        }}
+                      >
+                        {overdue ? "Overdue" : soon ? "Due soon" : `${u.daysLeft}d`}
+                      </span>
+                    </div>
+                    <div style={styles.subRow}>
+                      Next: {u.nextDate ? u.nextDate.toLocaleDateString() : "—"} • Every {u.period} months
+                      {u.nextVaccineName ? ` • ${u.nextVaccineName}` : ""}
+                    </div>
+                    <div style={styles.actions}>
+                      <a className="btn-small" href="/booking/vaccination">
+                        Book
+                      </a>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Completed */}
+        <div style={styles.card}>
+          <div style={styles.cardHead}>
+            <span style={styles.cardIcon}>✅</span>
+            <h3 style={styles.h3}>Completed</h3>
+          </div>
+          {completed.length === 0 ? (
+            <p style={styles.muted}>No completed vaccinations yet.</p>
+          ) : (
+            <ul style={styles.list}>
+              {completed.map((c) => (
+                <li key={c.id} style={styles.item}>
+                  <div style={styles.itemHead}>
+                    <strong>
+                      {c.petName} {c.petType ? `(${c.petType})` : ""}
+                    </strong>
+                    <span style={{ ...styles.badge, color: "#0b3c5d", background: "rgba(33,150,243,.12)" }}>
+                      Done
+                    </span>
+                  </div>
+                  <div style={styles.subRow}>
+                    Last: {c.lastDate ? c.lastDate.toLocaleDateString() : "—"}
+                    {c.lastVaccineName ? ` • ${c.lastVaccineName}` : ""}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const styles = {
+  wrap: {
+    background: "#fff",
+    borderRadius: 14,
+    padding: 16,
+    boxShadow: "0 10px 24px rgba(0,0,0,.06)",
+  },
+  h2: {
+    fontFamily: "var(--font-heading, ui-serif)",
+    fontSize: "1.8rem",
+    margin: 0,
+    color: "#0b3c5d",
+  },
+  sub: { color: "#6b7280", margin: "6px 0 14px" },
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+    gap: 16,
+  },
+  card: {
+    background: "#fafafa",
+    border: "1px solid #e5e7eb",
+    borderRadius: 12,
+    padding: 12,
+  },
+  cardHead: { display: "flex", alignItems: "center", gap: 8, marginBottom: 8 },
+  cardIcon: { fontSize: 18 },
+  h3: { margin: 0, color: "#0b3c5d", fontSize: "1.1rem" },
+  muted: { color: "#6b7280", margin: 8 },
+  list: { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 8 },
+  item: {
+    background: "#fff",
+    border: "1px solid #e5e7eb",
+    borderRadius: 10,
+    padding: 10,
+  },
+  itemHead: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
+  subRow: { fontSize: 13, color: "#555", marginBottom: 6 },
+  badge: {
+    fontSize: 11,
+    padding: "2px 8px",
+    borderRadius: 999,
+    border: "1px solid transparent",
+  },
+  actions: { display: "flex", gap: 8 },
+};

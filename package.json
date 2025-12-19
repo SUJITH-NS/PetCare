@@ -1,0 +1,17 @@
+{
+  "name": "petcare-root",
+  "private": true,
+  "workspaces": [
+    "petcare (3.0)/petcare (3)/petcare/frontend",
+    "petcare (3.0)/petcare (3)/petcare/backend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n frontend,backend -c cyan,magenta \"npm run dev -w frontend\" \"npm run dev -w backend\"",
+    "dev:frontend": "npm run dev -w frontend",
+    "dev:backend": "npm run dev -w backend",
+    "install:all": "npm install -w frontend && npm install -w backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0"
+  }
+}

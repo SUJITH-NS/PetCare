@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="%PUBLIC_URL%/favicon.ico" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Web site created using create-react-app"
+    />
+    <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
+    <!--
+      manifest.json provides metadata used when your web app is installed on a
+      user's mobile device or desktop. See https://developers.google.com/web/fundamentals/web-app-manifest/
+    -->
+    <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
+    <!--
+      Notice the use of %PUBLIC_URL% in the tags above.
+      It will be replaced with the URL of the `public` folder during the build.
+      Only files inside the `public` folder can be referenced from the HTML.
+
+      Unlike "/favicon.ico" or "favicon.ico", "%PUBLIC_URL%/favicon.ico" will
+      work correctly both with client-side routing and a non-root public URL.
+      Learn how to configure a non-root public URL by running `npm run build`.
+    -->
+    <title>React App</title>
+  </head>
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+
+    <!-- Global AI Chatbox (appears on every page) -->
+    <div id="pc-ai-chat-root"></div>
+    <script>
+      // You can override API base by setting window.__API_BASE__ BEFORE this script.
+      (function () {
+        const API_BASE = window.__API_BASE__ || "http://localhost:5000";
+
+        // Styles (scoped to widget)
+        const style = document.createElement("style");
+        style.textContent = `
+          .pcai-floating-btn {
+            position: fixed; right: 20px; bottom: 20px; width: 56px; height: 56px;
+            border-radius: 50%; border: none; cursor: pointer; z-index: 4000;
+            background: linear-gradient(135deg, #0b3c5d, #d4af37); color: #fff;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.22); font-size: 22px;
+          }
+          .pcai-panel {
+            position: fixed; right: 20px; bottom: 20px; width: 340px; height: 480px;
+            background: #ffffff; border-radius: 14px; overflow: hidden; z-index: 4001;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.25); display: none; flex-direction: column;
+            border: 1px solid #e5e7eb;
+          }
+          .pcai-panel.open { display: flex; }
+          .pcai-header {
+            background: linear-gradient(135deg, #0b3c5d, #d4af37); color: #fff; padding: 10px 12px;
+            display: flex; align-items: center; justify-content: space-between;
+          }
+          .pcai-header-title { font-weight: 700; }
+          .pcai-close { background: transparent; color: #fff; border: none; cursor: pointer; font-size: 16px; }
+          .pcai-list { flex: 1; overflow-y: auto; padding: 10px; background: #fafafa; }
+          .pcai-row { display: flex; margin-bottom: 8px; }
+          .pcai-bubble {
+            max-width: 78%; padding: 8px 10px; border-radius: 12px; font-size: 14px; line-height: 1.4;
+            border: 1px solid #e5e7eb; background: #fff; color: #111827;
+          }
+          .pcai-row.me { justify-content: flex-end; }
+          .pcai-row.me .pcai-bubble { background: #dbeafe; border-color: #bfdbfe; }
+          .pcai-inputbar { display: flex; gap: 8px; padding: 8px; border-top: 1px solid #e5e7eb; background: #fff; }
+          .pcai-text {
+            flex: 1; resize: none; border: 1px solid #e5e7eb; outline: none; border-radius: 8px; padding: 8px;
+            max-height: 120px; min-height: 38px; font-size: 14px; background: #f9fafb;
+          }
+          .pcai-send {
+            padding: 0 14px; background: #d4af37; color: #fff; border: none; border-radius: 8px;
+            font-weight: 600; cursor: pointer;
+          }
+          .pcai-helper { font-size: 12px; color: #6b7280; padding: 0 10px 10px; }
+        `;
+        document.head.appendChild(style);
+
+        const root = document.getElementById("pc-ai-chat-root");
+        // Button
+        const btn = document.createElement("button");
+        btn.className = "pcai-floating-btn";
+        btn.title = "Chat";
+        btn.textContent = "💬";
+        // Panel
+        const panel = document.createElement("div");
+        panel.className = "pcai-panel";
+        panel.innerHTML = `
+          <div class="pcai-header">
+            <div class="pcai-header-title">AI Assistant</div>
+            <button class="pcai-close" title="Close">✖</button>
+          </div>
+          <div class="pcai-list"></div>
+          <div class="pcai-helper">Answers are AI-generated. Keep questions concise.</div>
+          <div class="pcai-inputbar">
+            <textarea class="pcai-text" placeholder="Type your message..."></textarea>
+            <button class="pcai-send">Send</button>
+          </div>
+        `;
+        root.appendChild(btn);
+        root.appendChild(panel);
+
+        const list = panel.querySelector(".pcai-list");
+        const close = panel.querySelector(".pcai-close");
+        const input = panel.querySelector(".pcai-text");
+        const send = panel.querySelector(".pcai-send");
+
+        const scrollBottom = () => (list.scrollTop = list.scrollHeight);
+        const pushMsg = (text, me = false) => {
+          const row = document.createElement("div");
+          row.className = "pcai-row" + (me ? " me" : "");
+          const bubble = document.createElement("div");
+          bubble.className = "pcai-bubble";
+          bubble.textContent = text;
+          row.appendChild(bubble);
+          list.appendChild(row);
+          scrollBottom();
+        };
+
+        // Welcome
+        pushMsg("Hi! Ask me anything. I’ll try to help with concise answers.");
+
+        const toggle = () => {
+          panel.classList.toggle("open");
+          if (panel.classList.contains("open")) input.focus();
+        };
+
+        btn.addEventListener("click", toggle);
+        close.addEventListener("click", toggle);
+
+        const state = { messages: [{ role: "assistant", content: "Welcome! How can I help you today?" }] };
+
+        async function ask() {
+          const text = (input.value || "").trim();
+          if (!text) return;
+          input.value = "";
+          pushMsg(text, true);
+          pushMsg("Thinking...", false);
+          let typingNode = list.lastElementChild; // placeholder
+
+          try {
+            state.messages.push({ role: "user", content: text });
+            const resp = await fetch(API_BASE + "/api/ai/chat", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ messages: state.messages })
+            });
+            if (!resp.ok) throw new Error("AI request failed");
+            const data = await resp.json();
+            const reply = data?.reply || "Sorry, I couldn't generate a response.";
+            // replace placeholder
+            typingNode.querySelector(".pcai-bubble").textContent = reply;
+            state.messages.push({ role: "assistant", content: reply });
+          } catch (e) {
+            typingNode.querySelector(".pcai-bubble").textContent =
+              "Sorry, something went wrong reaching the AI service.";
+          } finally {
+            scrollBottom();
+          }
+        }
+
+        send.addEventListener("click", ask);
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            ask();
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
